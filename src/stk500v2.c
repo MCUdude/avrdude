@@ -2298,6 +2298,14 @@ static int stk600_open(PROGRAMMER *pgm, const char *port) {
   if((rc = serial_open(port, pinfo, &pgm->fd)) < 0)
     return rc;
 
+  // Make USB serial number and USB product name available to programmer
+  if(serdev) {
+    if(serdev->usbsn)
+      pgm->usbsn = serdev->usbsn;
+    if(serdev->usbproduct)
+      pgm->usbproduct = serdev->usbproduct;
+  }
+
   // Drain any extraneous input, synchronise and drain again
   if(stk500v2_drain(pgm, 0) < 0 || stk500v2_getsync(pgm) < 0 || stk500v2_drain(pgm, 0) < 0)
     return -1;
@@ -3647,69 +3655,83 @@ static void stk500v2_display(const PROGRAMMER *pgm, const char *p) {
   unsigned int rev = 0;
   const char *topcard_name;
 
-  if(my.pgmtype != PGMTYPE_JTAGICE_MKII && my.pgmtype != PGMTYPE_JTAGICE3) {
+  if(my.pgmtype == PGMTYPE_JTAGICE3) {
+    PROGRAMMER *pgmcp = pgm_dup(pgm);
+    pgmcp->cookie = my.chained_pdata;
+    jtag3_display(pgmcp, p);
+    pgm_free(pgmcp);
+  } else {
     msg_info("%sProgrammer model      : %s\n", p, pgmname(pgm));
-    stk500v2_getparm(pgm, PARAM_HW_VER, &hdw);
-    stk500v2_getparm(pgm, PARAM_SW_MAJOR, &maj);
-    stk500v2_getparm(pgm, PARAM_SW_MINOR, &min);
-    msg_info("%sHW version            : %d\n", p, hdw);
     if(pgm->usbsn && *pgm->usbsn)
       msg_info("%sSerial number         : %s\n", p, pgm->usbsn);
-    msg_info("%sFW version controller : %d.%02d\n", p, maj, min);
-    if(my.pgmtype == PGMTYPE_STK600) {
+
+    if(my.pgmtype == PGMTYPE_JTAGICE_MKII) {
+      unsigned char hw[4] = { 0 }, fw[4] = { 0 };
+      PROGRAMMER *pgmcp = pgm_dup(pgm);
+      pgmcp->cookie = my.chained_pdata;
+      if(jtagmkII_getparm(pgmcp, PAR_HW_VERSION, hw) >= 0 && jtagmkII_getparm(pgmcp, PAR_FW_VERSION, fw) >= 0) {
+        msg_info("%sMain MCU HW version   : %d\n", p, hw[0]);
+        msg_info("%sMain MCU FW version   : %d.%02d\n", p, fw[1], fw[0]);
+        msg_info("%sSec. MCU HW version   : %d\n", p, hw[1]);
+        msg_info("%sSec. MCU FW version   : %d.%02d\n", p, fw[3], fw[2]);
+      }
+      pgm_free(pgmcp);
+    } else {
+      stk500v2_getparm(pgm, PARAM_HW_VER, &hdw);
+      stk500v2_getparm(pgm, PARAM_SW_MAJOR, &maj);
+      stk500v2_getparm(pgm, PARAM_SW_MINOR, &min);
+      msg_info("%sHW version            : %d\n", p, hdw);
+      msg_info("%sFW version controller : %d.%02d\n", p, maj, min);
+    }
+
+    if(my.pgmtype == PGMTYPE_STK500) {
+      stk500v2_getparm(pgm, PARAM_TOPCARD_DETECT, &topcard);
+      switch(topcard) {
+      case 0xAA:
+        topcard_name = "STK501";
+        break;
+      case 0x55:
+        topcard_name = "STK502";
+        break;
+      case 0xFA:
+        topcard_name = "STK503";
+        break;
+      case 0xEE:
+        topcard_name = "STK504";
+        break;
+      case 0xE4:
+        topcard_name = "STK505";
+        break;
+      case 0xDD:
+        topcard_name = "STK520";
+        break;
+      default:
+        topcard_name = "Unknown";
+        break;
+      }
+      msg_info("%sTopcard               : %s\n", p, topcard_name);
+    }
+    else if(my.pgmtype == PGMTYPE_STK600) {
       stk500v2_getparm(pgm, PARAM_SW_MAJOR_PERIPHERY1, &maj_s1);
       stk500v2_getparm(pgm, PARAM_SW_MINOR_PERIPHERY1, &min_s1);
       stk500v2_getparm(pgm, PARAM_SW_MAJOR_PERIPHERY2, &maj_s2);
       stk500v2_getparm(pgm, PARAM_SW_MINOR_PERIPHERY2, &min_s2);
       msg_info("%sFW version periphery 1: %d.%02d\n", p, maj_s1, min_s1);
       msg_info("%sFW version periphery 2: %d.%02d\n", p, maj_s2, min_s2);
+      stk500v2_getparm(pgm, PARAM_ROUTINGCARD_ID, &topcard);
+      msg_info("%sRouting card          : %s\n", p,
+        stk600_get_cardname(routing_cards, sizeof routing_cards/sizeof routing_cards[0], topcard));
+      stk500v2_getparm(pgm, PARAM_SOCKETCARD_ID, &topcard);
+      msg_info("%sSocket card           : %s\n", p,
+        stk600_get_cardname(socket_cards, sizeof socket_cards/sizeof socket_cards[0], topcard));
+      stk500v2_getparm2(pgm, PARAM2_RC_ID_TABLE_REV, &rev);
+      msg_info("%sRC_ID table rev       : %d\n", p, rev);
+      stk500v2_getparm2(pgm, PARAM2_EC_ID_TABLE_REV, &rev);
+      msg_info("%sEC_ID table rev       : %d\n", p, rev);
     }
+
   }
 
-  if(my.pgmtype == PGMTYPE_STK500) {
-    stk500v2_getparm(pgm, PARAM_TOPCARD_DETECT, &topcard);
-    switch(topcard) {
-    case 0xAA:
-      topcard_name = "STK501";
-      break;
-    case 0x55:
-      topcard_name = "STK502";
-      break;
-    case 0xFA:
-      topcard_name = "STK503";
-      break;
-    case 0xEE:
-      topcard_name = "STK504";
-      break;
-    case 0xE4:
-      topcard_name = "STK505";
-      break;
-    case 0xDD:
-      topcard_name = "STK520";
-      break;
-    default:
-      topcard_name = "Unknown";
-      break;
-    }
-    msg_info("%sTopcard               : %s\n", p, topcard_name);
-  } else if(my.pgmtype == PGMTYPE_STK600) {
-    stk500v2_getparm(pgm, PARAM_ROUTINGCARD_ID, &topcard);
-    msg_info("%sRouting card          : %s\n", p,
-      stk600_get_cardname(routing_cards, sizeof routing_cards/sizeof routing_cards[0], topcard));
-    stk500v2_getparm(pgm, PARAM_SOCKETCARD_ID, &topcard);
-    msg_info("%sSocket card           : %s\n", p,
-      stk600_get_cardname(socket_cards, sizeof socket_cards/sizeof socket_cards[0], topcard));
-    stk500v2_getparm2(pgm, PARAM2_RC_ID_TABLE_REV, &rev);
-    msg_info("%sRC_ID table rev       : %d\n", p, rev);
-    stk500v2_getparm2(pgm, PARAM2_EC_ID_TABLE_REV, &rev);
-    msg_info("%sEC_ID table rev       : %d\n", p, rev);
-  } else if(my.pgmtype == PGMTYPE_JTAGICE3) {
-    PROGRAMMER *pgmcp = pgm_dup(pgm);
-
-    pgmcp->cookie = my.chained_pdata;
-    jtag3_display(pgmcp, p);
-    pgm_free(pgmcp);
-  }
   stk500v2_print_parms1(pgm, p, stderr);
 
   return;
@@ -4009,6 +4031,14 @@ static int stk500v2_jtagmkII_open(PROGRAMMER *pgm, const char *port) {
   if((rc = serial_open(port, pinfo, &pgm->fd)) < 0)
     return rc;
 
+  // Make USB serial number and USB product name available to programmer
+  if(serdev) {
+    if(serdev->usbsn)
+      pgm->usbsn = serdev->usbsn;
+    if(serdev->usbproduct)
+      pgm->usbproduct = serdev->usbproduct;
+  }
+
   // Drain any extraneous input
   stk500v2_drain(pgm, 0);
 
@@ -4107,6 +4137,14 @@ static int stk500v2_dragon_isp_open(PROGRAMMER *pgm, const char *port) {
   if((rc = serial_open(port, pinfo, &pgm->fd)) < 0)
     return rc;
 
+  // Make USB serial number and USB product name available to programmer
+  if(serdev) {
+    if(serdev->usbsn)
+      pgm->usbsn = serdev->usbsn;
+    if(serdev->usbproduct)
+      pgm->usbproduct = serdev->usbproduct;
+  }
+
   // Drain any extraneous input
   stk500v2_drain(pgm, 0);
 
@@ -4179,6 +4217,14 @@ static int stk500v2_dragon_hv_open(PROGRAMMER *pgm, const char *port) {
   int rc;
   if((rc = serial_open(port, pinfo, &pgm->fd)) < 0)
     return rc;
+
+  // Make USB serial number and USB product name available to programmer
+  if(serdev) {
+    if(serdev->usbsn)
+      pgm->usbsn = serdev->usbsn;
+    if(serdev->usbproduct)
+      pgm->usbproduct = serdev->usbproduct;
+  }
 
   // Drain any extraneous input
   stk500v2_drain(pgm, 0);
