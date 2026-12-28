@@ -154,11 +154,13 @@ static int usbdev_open(const char *port, union pinfo pinfo, union filedescriptor
           for(iface = 0; iface < dev->config[0].bNumInterfaces; iface++) {
             cx->usb_interface = dev->config[0].interface[iface].altsetting[0].bInterfaceNumber;
 
-#ifdef LIBUSB_HAS_GET_DRIVER_NP
+#if defined(LIBUSB_HAS_GET_DRIVER_NP) && !defined(__APPLE__)
             /*
              * Many Linux systems attach the usbhid driver by default to any
              * HID-class device.  On those, the driver needs to be detached
-             * before we can claim the interface.
+             * before we can claim the interface. On macOS, detaching needs root
+             * or a special entitlement, and vendor-class programmers have no
+             * driver attached anyway, so don't try.
              */
             int rc = usb_detach_kernel_driver_np(udev, cx->usb_interface);
             if(rc)
