@@ -3661,7 +3661,6 @@ static void stk500v2_display(const PROGRAMMER *pgm, const char *p) {
     jtag3_display(pgmcp, p);
     pgm_free(pgmcp);
   } else {
-    msg_info("%sProgrammer model      : %s\n", p, pgm->usbproduct? pgm->usbproduct: pgmname(pgm));
     if(pgm->usbsn && *pgm->usbsn)
       msg_info("%sSerial number         : %s\n", p, pgm->usbsn);
 
